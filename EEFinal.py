@@ -2,6 +2,8 @@ import numpy as np
 import pandas as pd
 import os
 
+import descent
+
 ########################################
 # User Params
 ########################################
@@ -14,3 +16,6 @@ R_E = 6378000            # m
 MASS = 420000            # kg
 AREA = 1000              # m^2
 CD = 2.2
+
+# Simulation
+DT = 1 # Seconds
