@@ -3,17 +3,39 @@
 ########################################
 
 from scipy.integrate import solve_ivp
-from EEFinal import np, MU, CD, AREA, MASS
+from EEFinal import np, MU, R_E, CD, AREA, MASS
+import numpy as np
+import math
+import pymsis
 
-def density(x, y):
-    # Get from the US 1976 standard atmosphere
-    pass
+r = 0
+h = 0
 
+def density(x: float, y: float, time: np.datetime64):
+    # Get from the NRLMSIS
+    longitude = math.degrees(math.atan2(y, x))  # -180 to +180 range from radians
+    latitude = 0
+    
+    #TODO: Turn individual per-timestep calulation with an initial massive lookup table and 
+    # tri-linear interpolation for any state inbetween the stored values
+    return pymsis.calculate(
+        time,
+        lon=longitude,
+        lat=latitude,
+        alt=h,
+        version=2.1,
+    )
+    
+    
+#TODO: Edit to change based on the more detailed aspects given
 def derivatives(state):
 
     x, y, vx, vy = state
 
+    global r
+    global h
     r = np.sqrt(x*x + y*y)
+    h = r - R_E
 
     rho = density(x, y)
 
@@ -33,4 +55,5 @@ def derivatives(state):
     return np.array([vx, vy, ax, ay])
 
 def integrate(state):
-    
+    pass
+
