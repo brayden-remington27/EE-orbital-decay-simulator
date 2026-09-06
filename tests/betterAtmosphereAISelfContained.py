@@ -75,6 +75,33 @@ def derivatives(t, state):
         print(f"Day {t / 86400:.0f} | Altitude: {h / 1000:.2f} km | Rho: {rho}")
         derivatives.next_print = t + 86400
 
+    """
+    General overview of what the final product should be
+    # 1. Earth gravity
+    a_earth = earth_gravity(...)
+
+    # 2. Atmospheric drag
+    a_drag = atmospheric_drag(...)
+
+    # 3. Sun + Moon gravity
+    a_sun = third_body_gravity(...)
+    a_moon = third_body_gravity(...)
+
+    # 4. Solar radiation pressure
+    a_srp = solar_radiation_pressure(...)
+
+    # Total acceleration
+    acceleration = (
+        a_earth
+        + a_drag
+        + a_sun
+        + a_moon
+        + a_srp
+    )
+
+    return [vx, vy, acceleration_x, acceleration_y]
+    """
+    
     return [vx, vy,
             ax_gravity + ax_drag,
             ay_gravity + ay_drag]
