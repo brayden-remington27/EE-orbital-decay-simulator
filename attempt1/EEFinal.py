@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import os
 
-import descent
+import attempt1.descent as descent
 
 ########################################
 # User Params
@@ -15,7 +15,7 @@ R_E = 6378000            # m
 # Satellite
 MASS = 420000            # kg
 AREAS = [1000]           # m^2
-ALTITUDES = [200]        # km
+ALTITUDES = [200000]     # m
 CD = 2.2
 
 # Simulation
@@ -75,8 +75,8 @@ def randomDatetime(start, end):
 
 if __name__ == "__main__":
     data = parametricAnalysis(AREAS, ALTITUDES, DATE_RANGE)
-    for altit in data:
+    for altitude in data:
         print()
-        for are in altit:
-            print(are)
+        for area in altitude:
+            print(area)
 
