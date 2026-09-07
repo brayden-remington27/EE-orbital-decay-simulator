@@ -2,6 +2,7 @@ import math
 import numpy as np
 import pymsis
 from scipy.integrate import solve_ivp
+import pyshtools as pysh
 
 # ---------------- Constants ----------------
 MU = 3.986004418e14       # m^3/s^2, Earth gravitational parameter
@@ -16,6 +17,9 @@ AREA = 1200.0              # m^2
 LON0 = 0.0
 LAT = 0.0                 # degrees; 2-D model is equatorial
 
+
+egm = pysh.datasets.Earth.EGM2008() # Gravity data
+egm24 = egm.pad(24)  # truncate to 24x24
 
 # ---------------- Atmosphere ----------------
 def density(time, x, y, h):
@@ -37,6 +41,70 @@ def density(time, x, y, h):
     # MASS_DENSITY is kg/m^3
     return float(np.squeeze(rho[..., pymsis.Variable.MASS_DENSITY]))
 
+def coordConvert(x, y, t):
+    # Returns the given earth-surface-centric coordinate of the satellite given its (x,y) coords and time, taking into account earth's rotation
+    lat = 0
+    
+    # Inertial angle minus Earth's rotation -> Earth-fixed longitude
+    theta = OMEGA_EARTH * t
+    lon = math.degrees(math.atan2(y, x) - theta) + LON0
+    lon = (lon + 180) % 360 - 180  # make sure it wraps [-180, 180)
+    
+    # Altitude from x/y hypotonuse
+    r = math.hypot(x, y)
+    alt = r - R_E
+    # r and alt are in meters, not km
+    return lon, lat, alt  # technically returns a tuple, but you can get them individually too, as: x, y, z = func()
+
+
+def gravityLookup(x, y, t):
+    # For querying the gravitational acceleration at a given sattellite location
+    # Earth-fixed coordinates
+    lon, lat, alt = coordConvert(x, y, t)
+
+    # Geocentric distance
+    r = math.hypot(x, y)
+
+    # EGM2008 gravity in spherical coordinates.
+    # omega=0 -> gravity only, no centrifugal term.
+    g_r, g_theta, g_phi = pysh.gravmag.MakeGravGridPoint(  # pyshtool's 
+        egm24.coeffs,
+        egm24.gm,
+        egm24.r0,
+        r,
+        lat,
+        lon,
+        lmax=24,
+        omega=0.0
+    )
+
+    # Spherical -> Earth-fixed Cartesian x/y
+    lon_rad = math.radians(lon)
+
+    gx_ecef = (
+        g_r * math.cos(lon_rad)
+        - g_phi * math.sin(lon_rad)
+    )
+
+    gy_ecef = (
+        g_r * math.sin(lon_rad)
+        + g_phi * math.cos(lon_rad)
+    )
+
+    # ECEF -> inertial
+    theta = OMEGA_EARTH * t
+
+    gx = (
+        math.cos(theta) * gx_ecef
+        - math.sin(theta) * gy_ecef
+    )
+
+    gy = (
+        math.sin(theta) * gx_ecef
+        + math.cos(theta) * gy_ecef
+    )
+
+    return gx, gy
 
 # ---------------- Equations of motion ----------------
 def derivatives(t, state):
@@ -47,9 +115,11 @@ def derivatives(t, state):
     h = r - R_E
 
     # Gravity: m/s^2
-    factor = -MU / r**3
-    ax_gravity = factor * x
-    ay_gravity = factor * y
+    # factor = -MU / r**3
+    # ax_gravity = factor * x
+    # ay_gravity = factor * y
+    
+    ax_gravity, ay_gravity = gravityLookup(x, y, t)
 
     # Atmosphere co-rotates with Earth.
     # v_atm = omega x r, units m/s
