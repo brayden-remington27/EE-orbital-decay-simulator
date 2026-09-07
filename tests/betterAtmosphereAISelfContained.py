@@ -10,8 +10,8 @@ R_E = 6378.137e3          # m, Earth equatorial radius
 OMEGA_EARTH = 7.2921159e-5  # rad/s, Earth rotation rate
 
 CD = 2.2                  # dimensionless
-MASS = 450_000.0          # kg
-AREA = 1200.0              # m^2
+MASS = 435_000.0          # kg
+AREA = 1500.0              # m^2
 
 # Initial Earth-fixed longitude, degrees
 LON0 = 0.0
