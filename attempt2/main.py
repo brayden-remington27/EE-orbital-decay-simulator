@@ -7,6 +7,7 @@ from scipy.integrate import solve_ivp  # Integration
 
 import pymsis  # Atmosphere
 import pyshtools as pysh  # Gravity
+import spiceypy as spice  # 3rd Body Locations
 
 
 ################################
@@ -38,6 +39,10 @@ CD = 2.2  # const, Control variable, Drag coefficient of sattelite - best to kee
 R_E = 6378.137e3  # m, Control variable, equatorial sea-level radius of the earth
 Ω_E = 7.2921159e-5  # rad/s Control variable, rotational rate of the earth
 
+µ_SUN  = 1.32712440018e20       # m^3/s^2
+µ_MOON = 4.9048695e12           # m^3/s^2
+
+
 # TOOLS/HANDLES
 rng = np.random.default_rng()  # RNG
 
@@ -46,6 +51,9 @@ logfile = None  #  : path
 
 egm = pysh.datasets.Earth.EGM2008() # Gravity data
 egm24 = egm.pad(24)  # truncate to 24x24
+
+spice.furnsh("naif0012.tls")
+spice.furnsh("de440s.bsp")
 
 ################################
 # Data Lookups
@@ -118,9 +126,90 @@ def gravityLookup(x, y, t):
 
     return gx, gy
 
-def otherBodyLookup():
-    # For querying the position of other relavent bodies that may influence the sattelite's orbit
-    pass
+def otherBodyPos(t):
+    # For querying the position of sun and moon that may influence the sattelite's orbit
+
+    # Convert simulation time to UTC/ET.
+    date = simulationDate(t)
+
+    # Convert your datetime to SPICE ephemeris time.
+    et = spice.str2et(date.item().strftime("%Y-%m-%d %H:%M:%S"))
+
+    # Position of Sun relative to Earth.
+    # J2000 is an inertial frame.
+    sun_pos_km, _ = spice.spkpos(
+        "SUN",
+        et,
+        "J2000",
+        "NONE",
+        "EARTH"
+    )
+
+    # Position of Moon relative to Earth.
+    moon_pos_km, _ = spice.spkpos(
+        "MOON",
+        et,
+        "J2000",
+        "NONE",
+        "EARTH"
+    )
+
+    # km -> m
+    sun_pos = tuple(np.asarray(sun_pos_km) * 1000.0)
+    moon_pos = tuple(np.asarray(moon_pos_km) * 1000.0)
+
+    return sun_pos, moon_pos
+
+def thirdBodyAcceleration(x, y, body_pos, mu_body):
+    # Calculate differential third-body gravitational acceleration in the Earth-centered cartesian frame.
+
+    bx, by, bz = body_pos
+
+    # Satellite position.
+    rs = np.array([x, y, 0.0])
+
+    # Third body position relative to Earth.
+    rb = np.array([bx, by, bz])
+
+    # Vector from satellite to third body.
+    r_sb = rb - rs
+
+    # Magnitudes.
+    r_b = np.linalg.norm(rb)
+    r_sb_mag = np.linalg.norm(r_sb)
+
+    # Third-body acceleration at satellite.
+    a_sat = mu_body * r_sb / r_sb_mag**3
+
+    # Acceleration of Earth toward third body.
+    a_earth = mu_body * rb / r_b**3
+
+    # Differential acceleration.
+    a = a_sat - a_earth
+
+    return a[0], a[1]
+
+def thirdBodyLookup(x, y, t):
+    sun_pos, moon_pos = otherBodyPos(t)
+
+    ax_sun, ay_sun = thirdBodyAcceleration(
+        x,
+        y,
+        sun_pos,
+        µ_SUN
+    )
+
+    ax_moon, ay_moon = thirdBodyAcceleration(
+        x,
+        y,
+        moon_pos,
+        µ_MOON
+    )
+
+    return (
+        ax_sun + ax_moon,
+        ay_sun + ay_moon
+    )
 
 def radiationLookup():
     # For querying the solar radiation pressure at at a given sattellite location and datetime
@@ -255,13 +344,30 @@ def derivative(t, state):
     else:
         ax_drag = 0.0
         ay_drag = 0.0
+    
+    # -------------------------------------------------
+    # THIRD-BODY GRAVITY
+    # -------------------------------------------------
+
+    ax_3body, ay_3body = thirdBodyLookup(x, y, t)
 
     # -------------------------------------------------
     # TOTAL ACCELERATION
     # -------------------------------------------------
 
-    ax = ax_gravity + ax_drag
-    ay = ay_gravity + ay_drag
+    ax = (
+        ax_gravity
+        + ax_drag
+        + ax_3body
+        #+ ax_srp
+    )
+
+    ay = (
+        ay_gravity
+        + ay_drag
+        + ay_3body
+        #+ ay_srp
+    )
     
     if t >= getattr(derivative, "next_print", 0):
             print(f"Day {t / 86400:.0f} | Altitude: {coordConvert(x,y,t)[2] / 1000:.2f} km | Rho: {rho:.2e}")
