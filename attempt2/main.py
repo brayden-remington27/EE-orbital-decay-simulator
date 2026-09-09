@@ -8,6 +8,7 @@ from scipy.integrate import solve_ivp  # Integration
 import pymsis  # Atmosphere
 import pyshtools as pysh  # Gravity
 import spiceypy as spice  # 3rd Body Locations
+from scipy.interpolate import CubicSpline  # 3rd Body interpolation
 
 
 ################################
@@ -16,8 +17,13 @@ import spiceypy as spice  # 3rd Body Locations
 
 # SIMULATION
 STOP_ALT = 100e3  # m, altitude at which to stop the simulation
-MAX_SIM_TIME = 365.25 * 86400.0 * 1  # s, longest duration the simulation is allowed to run starting from t=0.0, (days/year*sec/day*)years max run time
-NTRIALS = 1  # Number of trials to run per area/alt, changing date for atm+3rd body+radiation stochastisity. 
+MAX_SIM_TIME = 365.25 * 86400.0 * 17  # s, longest duration the simulation is allowed to run starting from t=0.0, (days/year*sec/day*)years max run time
+NTRIALS = 8  # Number of trials to run per area/alt, changing date for atm+3rd body+radiation stochastisity. 
+
+# Precomputed third-body ephemeris
+EPHEMERIS_STEP = 3600.0  # s, 1 hour of simulation time for each location of the moon or sun
+sunSpline = None
+moonSpline = None
 
 # INITIAL VALUES
 LON0 = 0.0  # deg, 0 as a control variable
@@ -26,13 +32,15 @@ LAT0 = 0.0  # deg, ALWAYS 0 - WE ARE ASSUMING EQUATORIAL ORBIT NINCOMPOOP
 DATE0_RANGE = (np.datetime64("1969-01-01T00:00:00"), np.datetime64("2025-01-01T00:00:00")-np.timedelta64(int(MAX_SIM_TIME), "s"))  # datetime, Stochastic variable, Range of dates to start from, Limited by max data avalible - max-sim-time
 DATE0: np.datetime64  # datetime, gets changed every trial -- kept here as a global.
 
+
 # SATELLITE
-AREAS = [1500]#[5, 10, 15, 20, 25, 30]  # m^2, Parametric values to loop over, Presented (ram) surface area of the satellite
+AREAS = [10,15,20,25]  # m^2, Parametric values to loop over, Presented (ram) surface area of the satellite
 AREA: float  # m^2, Current area value
-ALT0S = [400e3]#[300e3, 350e3, 400e3, 450e3, 500e3, 550e3, 600e3]  # m, Parametric values to loop over, Altitude from surface
+ALT0S = [550e3]  # m, Parametric values to loop over, Altitude from surface
 ALT0: float  # m, Current alt0 value
-MASS = 435e3  # kg, Control variable, Mass of satellite
+MASS = 1200  # kg, Control variable, Mass of satellite
 CD = 2.2  # const, Control variable, Drag coefficient of sattelite - best to keep at 2.2 for FMF drag, 's a good general value
+
 
 # EARTH
 µ_E = 3.986004418e14  # m^3s^-2 -- G*M, Control variable, Standard Gravitational Parameter - mass of the earth times gravitational constant
@@ -127,36 +135,17 @@ def gravityLookup(x, y, t):
     return gx, gy
 
 def otherBodyPos(t):
-    # For querying the position of sun and moon that may influence the sattelite's orbit
+    # Convert simulation time/date into seconds from ephemeris start.
 
-    # Convert simulation time to UTC/ET.
     date = simulationDate(t)
 
-    # Convert your datetime to SPICE ephemeris time.
-    et = spice.str2et(date.item().strftime("%Y-%m-%d %H:%M:%S"))
-
-    # Position of Sun relative to Earth.
-    # J2000 is an inertial frame.
-    sun_pos_km, _ = spice.spkpos(
-        "SUN",
-        et,
-        "J2000",
-        "NONE",
-        "EARTH"
+    ephem_t = float(
+        (date - DATE0_RANGE[0])
+        / np.timedelta64(1, "s")
     )
 
-    # Position of Moon relative to Earth.
-    moon_pos_km, _ = spice.spkpos(
-        "MOON",
-        et,
-        "J2000",
-        "NONE",
-        "EARTH"
-    )
-
-    # km -> m
-    sun_pos = tuple(np.asarray(sun_pos_km) * 1000.0)
-    moon_pos = tuple(np.asarray(moon_pos_km) * 1000.0)
+    sun_pos = sunSpline(ephem_t)
+    moon_pos = moonSpline(ephem_t)
 
     return sun_pos, moon_pos
 
@@ -211,6 +200,63 @@ def thirdBodyLookup(x, y, t):
         ay_sun + ay_moon
     )
 
+def buildEphemeris(startDate, endDate):
+    # Build the splines to map out the positions of the sun and moon, interpolated between the real calculated values interspaced by EPHEMERIS_STEP
+
+    startDate = np.datetime64(startDate, "us")
+    endDate = np.datetime64(endDate, "us")
+
+    total_seconds = (
+        endDate - startDate
+    ) / np.timedelta64(1, "s")
+
+    times = np.arange(
+        0.0,
+        float(total_seconds) + EPHEMERIS_STEP,
+        EPHEMERIS_STEP
+    )
+
+    sun_positions = np.empty((len(times), 3))
+    moon_positions = np.empty((len(times), 3))
+
+    for i, t in enumerate(times):
+
+        date = startDate + np.timedelta64(
+            int(t * 1e6),
+            "us"
+        )
+
+        # Convert numpy datetime -> SPICE ET
+        et = spice.str2et(
+            str(date.astype("datetime64[s]"))
+        )
+
+        sun, _ = spice.spkpos(
+            "SUN",
+            et,
+            "J2000",
+            "NONE",
+            "EARTH"
+        )
+
+        moon, _ = spice.spkpos(
+            "MOON",
+            et,
+            "J2000",
+            "NONE",
+            "EARTH"
+        )
+
+        # SPICE returns km -> convert to m
+        sun_positions[i] = np.asarray(sun) * 1000.0
+        moon_positions[i] = np.asarray(moon) * 1000.0
+
+    return (
+        CubicSpline(times, sun_positions, axis=0),
+        CubicSpline(times, moon_positions, axis=0)
+    )
+
+# TODO:
 def radiationLookup():
     # For querying the solar radiation pressure at at a given sattellite location and datetime
     pass
@@ -369,6 +415,7 @@ def derivative(t, state):
         #+ ay_srp
     )
     
+    # TODO: next_print never gets set back to 0 for other trials
     if t >= getattr(derivative, "next_print", 0):
             print(f"Day {t / 86400:.0f} | Altitude: {coordConvert(x,y,t)[2] / 1000:.2f} km | Rho: {rho:.2e}")
             derivative.next_print = t + 86400
@@ -387,8 +434,10 @@ def integrate(initAlt, endAlt):
     r0 = R_E + initAlt
     v0 = math.sqrt(µ_E / r0)
 
+    derivative.next_print = 0.0
+    
     state0 = [r0, 0.0, 0.0, v0]
-
+    
     result = solve_ivp(
         derivative,
         (0.0,MAX_SIM_TIME),
@@ -414,13 +463,24 @@ def integrate(initAlt, endAlt):
 ################################
 
 if __name__ == "__main__":
+    
+    # Track sun/moon
+    print("Building Sun/Moon ephemeris...")
+
+    sunSpline, moonSpline = buildEphemeris(
+        DATE0_RANGE[0],
+        DATE0_RANGE[1]
+    )
+
+    
     file = genFile()  # NECESSARY
     
     # Changes ALT0 and AREA globally too
     for ALT0 in ALT0S:
         for AREA in AREAS:
             for trial in range(NTRIALS):
-                DATE0 = np.datetime64("2000-01-01T00:00:00")#randomDate(DATE0_RANGE[0], DATE0_RANGE[1])
+                DATE0 = randomDate(DATE0_RANGE[0], DATE0_RANGE[1])
+                print(f"Trial: {ALT0//1000}km | {AREA}m^2 | {DATE0}")
                 
                 lifetime = integrate(ALT0,STOP_ALT)
                 
